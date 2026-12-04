@@ -6,7 +6,7 @@
 /*   By: diespino <diespino@student.42.fr>          +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/11/03 18:51:17 by diespino          #+#    #+#             */
-/*   Updated: 2026/11/09 19:42:30 by diespino         ###   ########.fr       */
+/*   Updated: 2026/12/04 20:13:52 by diespino         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
@@ -115,61 +115,173 @@ void Server::handleNick(Client& client, parsedCmd& cmd)
 
 	if (!isValidNick(newNick))
 	{
-		ErrClient(client, 432, " " + newNick + ERR_ERRONEUSNICKNAME);
+//		ErrClient(client, 432, " " + newNick + ERR_ERRONEUSNICKNAME);
+		ErrNick(client, 432, newNick);
 		return ;
 	}
 
 	Client* existing = getClientByNick(newNick);
 	if (existing != NULL && existing->getFd() != client.getFd())
 	{
-		ErrClient(client, 433, " " + newNick + ERR_NICKNAMEINUSE);
+//		ErrClient(client, 433, " " + newNick + ERR_NICKNAMEINUSE);
+		ErrNick(client, 433, newNick);
 		return ;
 	}
 
-	std::string oldNick = client.getNick();
+	if (client.getNick() == newNick)
+		return ;
+
+	std::string msg = clientPrefix(client) + " NICK :" + newNick;
 	client.setNick(newNick);
 
-//	Si el cliente ya estaba registrado y cambia el nick en mitad de la sesión,
-//	el servidor debe avisarle a él mismo para que su cliente IRC actualice la interfaz.
-//
-//	Debe mandar aviso a todos los CHANNELs que pertenece
-//
 	if (client.isRegistered())
 	{
-		std::string msg = ":" + oldNick + " NICK :" + newNick;
 		reply(client, msg);
+
+		std::set<int> notifiedFds;
+		notifiedFds.insert(client.getFd());
+
+		for (std::map<std::string, Channel*>::iterator chit = _channels.begin();
+				chit != _channels.end(); ++chit)
+		{
+			Channel* chan = chit->second;
+			if (!chan->isMember(client.getFd()))
+				continue ;
+
+			const std::set<int>& members = chan->getMembers();
+			for (std::set<int>::const_iterator mit = members.begin();
+					mit != members.end(); ++mit)
+			{
+				if (notifiedFds.find(*mit) != notifiedFds.end())
+					continue ;
+				std::map<int, Client*>::iterator cit = _clients.find(*mit);
+				if (cit != _clients.end())
+				{
+					reply(*(cit->second), msg);
+					notifiedFds.insert(*mit);
+				}
+			}
+		}
 	}
 	else
 		checkRegistration(client);
 }
 
-void    Server::handlePass(Client& client, parsedCmd& cmd)
+void Server::handlePass(Client& client, parsedCmd& cmd)
 {
-//	Si el cliente aún no tiene nick, el estándar indica que se use "*" en las respuestas
-	std::string nick = client.getNick().empty() ? "*" : client.getNick();
-
 	if (client.isRegistered() || client.isPassOk())
 	{
-		reply(client, ":irc.serv 462 " + nick + " :Unauthorized command (already registered)");
+		ErrClient(client, 462, ERR_ALREADYREGISTRED);
 		return ;
 	}
 
-	if (cmd.params.empty())
+	if (cmd.params.empty() || cmd.params[0].empty())
 	{
-//		ErrCmd(client, 461, cmd.cmd, ERR_NEEDMOREPARAMS);
-		reply(client, ":irc.serv 461 " + nick + " PASS :Not enough parameters");
+		ErrCmd(client, 461, cmd.cmd, ERR_NEEDMOREPARAMS);
 		return ;
 	}
 
 	if (cmd.params[0] == _pwd)
-	{
 		client.setPassOk(true);
-	}
 	else
 	{
-		reply(client, ":irc.serv 464 " + nick + " :Password incorrect");
+		ErrClient(client, 464, ERR_PASSWDMISMATCH);
 		client.markForDisconnect();
 	}
+}
+
+void	Server::handlePrivmsg(Client& client, const parsedCmd& cmd)
+{
+	if (!client.isRegistered())
+	{
+		ErrClient(client, 451, ERR_NOTREGISTERED);
+		return ;
+	}
+	if (cmd.params.empty() || cmd.params[0].empty())
+	{
+		ErrClient(client, 411, ERR_NORECIPIENT);
+		return ;
+	}
+	if (cmd.params.size() < 2 || cmd.params[1].empty())
+	{
+		ErrClient(client, 412, ERR_NOTEXTTOSEND);
+		return ;
+	}
+
+	std::istringstream	targets(cmd.params[0]);
+	std::string		target;
+	const std::string&	text = cmd.params[1];
+
+	while (std::getline(targets, target, ','))
+	{
+		if (target.empty())
+			continue ;
+		if (target[0] == '#')
+		{
+			Channel* chan = getChannel(target);
+			if (chan == NULL)
+			{
+				ErrCmd(client, 401, target, ERR_NOSUCHNICK);
+				continue ;
+			}
+			if (!chan->isMember(client.getFd()))
+			{
+				ErrChannel(client, chan->getName(), 404, ERR_CANNOTSENDTOCHAN);
+				continue ;
+			}
+			std::string msg = clientPrefix(client) + " PRIVMSG " + chan->getName() + " :" + text;
+			broadcast(*chan, msg, client.getFd());
+		}
+		else
+		{
+			Client* dest = getClientByNick(target);
+			if (dest == NULL)
+			{
+				ErrCmd(client, 401, target, ERR_NOSUCHNICK);
+				continue ;
+			}
+			std::string msg = clientPrefix(client) + " PRIVMSG " + dest->getNick() + " :" + text;
+			reply(*dest, msg);
+		}
+	}
+}
+
+void	Server::handleQuit(Client& client, const parsedCmd& cmd)
+{
+	std::string reason = "Client Quit";
+	if (!cmd.params.empty() && !cmd.params[0].empty())
+		reason = cmd.params[0];
+
+	if (client.isRegistered())
+	{
+		std::string quitMsg = clientPrefix(client) + " QUIT :" + reason;
+		std::set<int> notifiedFds;
+
+		for (std::map<std::string, Channel*>::iterator chit = _channels.begin();
+				chit != _channels.end(); ++chit)
+		{
+			Channel* chan = chit->second;
+			if (!chan->isMember(client.getFd()))
+				continue ;
+
+			const std::set<int>& members = chan->getMembers();
+			for (std::set<int>::const_iterator mit = members.begin();
+					mit != members.end(); ++mit)
+			{
+				if (*mit == client.getFd() || notifiedFds.find(*mit) != notifiedFds.end())
+					continue ;
+				std::map<int, Client*>::iterator cit = _clients.find(*mit);
+				if (cit != _clients.end())
+				{
+					reply(*(cit->second), quitMsg);
+					notifiedFds.insert(*mit);
+				}
+			}
+		}
+	}
+
+	reply(client, "ERROR :Closing link: " + client.getHostname() + " (" + reason + ")");
+	client.markForDisconnect();
 }
 
 void	Server::handleJoin(Client& client, const parsedCmd& cmd) {
@@ -184,53 +296,86 @@ void	Server::handleJoin(Client& client, const parsedCmd& cmd) {
 		ErrCmd(client, 461, cmd.cmd, ERR_NEEDMOREPARAMS);
 		return ;
 	}
-	if (cmd.params[0].size() < 2 || cmd.params[0][0] != '#')
+	if (cmd.params[0].size() == 1 && cmd.params[0] == "0")
 	{
-		ErrChannel(client, cmd.params[0], 403, ERR_NOSUCHCHANNEL);
+		leaveAllChans(client);
 		return ;
 	}
 
-	Channel* chan = getChannel(cmd.params[0]);
+	std::vector<std::string>	chan_name;
+	std::vector<std::string>	key;
+	std::size_t			start = 0;
 
-	if (chan != NULL && chan->isMember(client.getFd()))
-		return ;
-	if ( chan == NULL )
+	for (std::size_t i = 0; i < cmd.params[0].size(); i++)
 	{
-		chan = createChannel(cmd.params[0]);
-		if (chan == NULL)
+		if (cmd.params[0][i] == ',')
 		{
-//			MSG_ERROR();
-			return ;
+			chan_name.push_back(cmd.params[0].substr(start, i - start));
+			start = i + 1;
 		}
-		std::ostringstream	msg;
-		
-		chan->addMember(client.getFd());
-		chan->addOperator(client.getFd());
-		welcomeMsg(client, chan);
-		return ;
 	}
-	if (chan->hasKey() && (cmd.params.size() < 2 || cmd.params[1] != chan->getKey()))
+	chan_name.push_back(cmd.params[0].substr(start));
+
+	if (cmd.params.size() > 1)
 	{
+		start = 0;
+		for (std::size_t i = 0; i < cmd.params[1].size(); i++)
+		{
+			if (cmd.params[1][i] == ',')
+			{
+				key.push_back(cmd.params[1].substr(start, i - start));
+				start = i + 1;
+			}
+		}
+		key.push_back(cmd.params[1].substr(start));
+	}
+
+	for (std::size_t i = 0; i < chan_name.size(); i++)
+	{
+		if (chan_name[i].empty() || chan_name[i].size() < 2 || chan_name[i][0] != '#')
+		{
+			ErrChannel(client, chan_name[i], 403, ERR_NOSUCHCHANNEL);
+			continue ;
+		}
+
+		Channel* chan = getChannel(chan_name[i]);
+
+		if (chan != NULL && chan->isMember(client.getFd()))
+			continue ;
+		if ( chan == NULL )
+		{
+			chan = createChannel(chan_name[i]);
+			if (chan == NULL)
+				continue ;
+	
+			chan->addMember(client.getFd());
+			chan->addOperator(client.getFd());
+			welcomeMsg(client, chan);
+			continue ;
+		}
+		if (chan->hasKey() && (i >= key.size() || key[i] != chan->getKey()))
+		{
 			ErrChannel(client, chan->getName(), 475, ERR_BADCHANNELKEY);
-			return ;
-	}
-	if (chan->isInviteOnly() && !chan->isInvited(client.getFd()))
-	{
+			continue ;
+		}
+		if (chan->isInviteOnly() && !chan->isInvited(client.getFd()))
+		{
 			ErrChannel(client, chan->getName(), 473, ERR_INVITEONLYCHAN);
-			return ;
+			continue ;
+		}
+		if (chan->getLimit() != 0 && chan->memberCount() >= chan->getLimit())
+		{
+			ErrChannel(client, chan->getName(), 471, ERR_CHANNELISFULL);
+			continue ;
+		}
+		if (!chan->isMember(client.getFd()))
+		{
+			chan->addMember(client.getFd());
+			welcomeMsg(client, chan);
+		}
+		if (chan->isInvited(client.getFd()))
+			chan->removeInvite(client.getFd());
 	}
-	if (chan->getLimit() != 0 && chan->memberCount() >= chan->getLimit())
-	{
-		ErrChannel(client, chan->getName(), 471, ERR_CHANNELISFULL);
-		return ;
-	}
-	if (!chan->isMember(client.getFd()))
-	{
-		chan->addMember(client.getFd());
-		welcomeMsg(client, chan);
-	}
-	if (chan->isInvited(client.getFd()))
-		chan->removeInvite(client.getFd());
 	return ;
 }
 
@@ -246,35 +391,52 @@ void	Server::handlePart(Client& client, const parsedCmd& cmd) {
 		ErrCmd(client, 461, cmd.cmd, ERR_NEEDMOREPARAMS);
 		return ;
 	}
-	if (cmd.params[0].size() < 2 || cmd.params[0][0] != '#')
-	{
-		ErrChannel(client, cmd.params[0], 403, ERR_NOSUCHCHANNEL);
-		return ;
-	}
 
-	Channel* chan = getChannel(cmd.params[0]);
-	
-	if (chan == NULL)
-	{
-		ErrChannel(client, cmd.params[0], 403, ERR_NOSUCHCHANNEL);
-		return ;
-	}
-	if (!chan->isMember(client.getFd()))
-	{
-		ErrChannel(client, cmd.params[0], 442, ERR_NOTONCHANNEL);
-		return ;
-	}
+	std::vector<std::string>	chan_name;
+	std::size_t			start = 0;
 
-	std::ostringstream	msg;
+	for (std::size_t i = 0; i < cmd.params[0].size(); i++)
+	{
+		if (cmd.params[0][i] == ',')
+		{
+			chan_name.push_back(cmd.params[0].substr(start, i - start));
+			start = i + 1;
+		}
+	}
+	chan_name.push_back(cmd.params[0].substr(start));
 	
-	msg << clientPrefix(client) << " PART " << chan->getName();
-	
-	if (cmd.params.size() == 2 && !cmd.params[1].empty())
-		msg << " :" << cmd.params[1];
-	broadcast( *chan, msg.str(), -1 );
+	for (std::size_t i = 0; i < chan_name.size(); i++)
+	{
+		if (chan_name[i].empty() || chan_name[i].size() < 2 || chan_name[i][0] != '#')
+		{
+			ErrChannel(client, chan_name[i], 403, ERR_NOSUCHCHANNEL);
+			continue ;
+		}
 
-	chan->removeMember(client.getFd());
-	deleteChannel(chan->getName());
+		Channel* chan = getChannel(chan_name[i]);
+
+		if (chan == NULL)
+		{
+			ErrChannel(client, chan_name[i], 403, ERR_NOSUCHCHANNEL);
+			continue ;
+		}
+		if (!chan->isMember(client.getFd()))
+		{
+			ErrChannel(client, chan_name[i], 442, ERR_NOTONCHANNEL);
+			continue ;
+		}
+
+		std::ostringstream	msg;
+
+		msg << clientPrefix(client) << " PART " << chan->getName();
+
+		if (cmd.params.size() == 2 && !cmd.params[1].empty())
+			msg << " :" << cmd.params[1];
+		broadcast( *chan, msg.str(), -1 );
+
+		chan->removeMember(client.getFd());
+		deleteChannel(chan->getName());
+	}
 }
 
 void	Server::handleInvite(Client& client, const parsedCmd& cmd) {
@@ -653,6 +815,16 @@ void	Server::handleMode(Client& client, const parsedCmd& cmd) {
 			ErrMode(client, chan->getName(), cmd.params[1][i]);//472
 			return ;
 		}
+		std::ostringstream	msg;
+
+		msg << clientPrefix(client) << " MODE " << chan->getName() << " ";
+		for (std::size_t i = 1; i < cmd.params.size(); i++)
+		{
+			if (i > 1/* && cmd.params[i].size() >= 2*/)
+				msg << " ";
+			msg << cmd.params[i];
+		}
+		broadcast( *chan, msg.str(), -1 );
 		return ;
 	}
 	ErrChannel(client, chan->getName(), 482, ERR_CHANOPRIVSNEEDED);
@@ -708,6 +880,11 @@ void    Server::handleCommand(Client& client, const std::string& line)
 		handlePass(client, cmd);
 		return ;
 	}
+	if (cmd.cmd == "PRIVMSG")
+	{
+		handlePrivmsg(client, cmd);
+		return ;
+	}	
 	if (cmd.cmd == "JOIN")
 	{
 		handleJoin(client, cmd);
@@ -743,8 +920,7 @@ void    Server::handleCommand(Client& client, const std::string& line)
 //		[ ] QUIT
 	if ( cmd.cmd == "QUIT" )// No hecho solo test
 	{
-		reply( client, "ERROR :Closing link" );
-		client.markForDisconnect();
+		handleQuit(client, cmd);
 		return ;
 	}
 	else

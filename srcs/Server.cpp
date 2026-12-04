@@ -244,6 +244,36 @@ void	Server::deleteChannel(const std::string& name) {
 	}
 }
 
+void    Server::leaveAllChans(Client& client) {
+
+    int fd = client.getFd();
+
+    std::map<std::string, Channel*>::iterator it = _channels.begin();
+
+    while (it != _channels.end())
+    {
+	if (it->second->isMember(fd))
+	{
+		std::ostringstream	msg;
+		std::string		chan_name = it->first;
+
+		msg << clientPrefix(client) << " PART " << it->second->getName();
+		broadcast(*it->second, msg.str(), -1);
+		it->second->removeMember(fd);
+
+		if (it->second->isEmpty())
+		{
+			it++;
+			deleteChannel(chan_name);
+		}
+		else
+			it++;
+	}
+	else
+		it++;
+    }
+}
+
 void    Server::setPollOut(int fd, bool on)
 {
     for ( size_t i = 0; i < _pfds.size(); i++ )

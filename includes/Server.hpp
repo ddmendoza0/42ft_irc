@@ -27,11 +27,17 @@
 #define ERR_ERRONEUSNICKNAME	"Erroneous nickname"//				432
 #define ERR_NICKNAMEINUSE	"Nickname is already in use"//			433
 #define ERR_NOTREGISTERED	"You have not registered"//			451
+#define ERR_PASSWDMISMATCH	"Password incorrect"//				464
 
 // ERR_CMD
 #define ERR_UNKNOWNCOMMAND	"Unknown command"//				421
 #define ERR_ALREADYREGISTRED	"Unauthorized command (already registered)"//	462
 #define ERR_NEEDMOREPARAMS	"Not enough parameters"//			461
+
+// ERR_PRIVMSG
+#define ERR_NORECIPIENT		"No recipient given (PRIVMSG)"//		411
+#define ERR_NOTEXTTOSEND	"No text to send"//				412
+#define ERR_CANNOTSENDTOCHAN	"Cannot send to channel"//			404
 
 // ERR_CHANNEL
 #define RPL_NOTOPIC		"No topic is set"//				331
@@ -72,6 +78,7 @@ class Server {
         bool    readFromClient(size_t i);
         void    removeClient(size_t i);
 	void	deleteChannel(const std::string& name);
+	void	leaveAllChans(Client& client);
         bool    writeToClient(size_t i);
         void    setPollOut(int fd, bool on);
         bool    checkDisconnect(size_t i);
@@ -92,7 +99,9 @@ class Server {
 //	CLIENT
         void		handlePass(Client& client, parsedCmd& cmd);
         void		handleNick(Client& client, parsedCmd& cmd);
-	void		handleUser(Client& client, parsedCmd& cmd);     									
+	void		handleUser(Client& client, parsedCmd& cmd);
+	void		handlePrivmsg(Client& client, const parsedCmd& cmd);
+	void		handleQuit(Client& client, const parsedCmd& cmd);	
 	void		checkRegistration(Client& client);
 	bool		isValidNick(const std::string& nick);
 
@@ -105,6 +114,7 @@ class Server {
 	void		handleMode(Client& client, const parsedCmd& cmd);
 
 //	ERR
+	void		ErrNick(Client& client, int code, const std::string& new_nick);
 	void		ErrClient(Client& client, int code, const std::string& msg);
 	void		ErrCmd(Client& client, int code, std::string cmd, const std::string& msg);
 	void		ErrChannel(Client& client, std::string chan, int code, const std::string& msg);

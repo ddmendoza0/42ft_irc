@@ -9,6 +9,20 @@ docker run -it --rm --network host weechat/weechat
 /connect ircserv
 /server raw
 
+### WeeChat ###
+/server add ft_irc 127.0.0.1/6667 -notls -password=hello
+
+/set irc.server.ft_irc.nicks "Kuroikki"
+/set irc.server.ft_irc.username "diego"
+/set irc.server.ft_irc.realname "Diego Rene Espinoza Fernandez"
+
+/connect ft_irc
+
+# No guardar historial de chats
+/set logger.file.auto_log off
+/save
+
+
 o desde otra terminal
 nc -C 127.0.0.1 6667
 
@@ -24,3 +38,22 @@ ddm: el handle command es faena de alguien otro pls
 
 PROXIMOS PASOS
 ddm: buffer de salida que de momento es un minitalk en esteroides.
+
+
+############## REVISAR #################
+
+reisar los mensajes de PART --> deben seguir la misma estructura de QUIT ??
+QUIT :ME MUEEEEEERO
+ERROR :Closing link: 127.0.0.1 (ME MUEEEEEERO)
+
+PART ##
+:elMacho!larry@127.0.0.1 PART ##
+
+NICK SDFGHJK
+:irc.serv 433 * : SDFGHJKNickname is already in use --> FALTA UN ESPACIO
+
+PPRIVMSG --> Deja enviar mensajer como --> PRIVMSG ## HOA HOA HOA
+					--> Solo envia el primer HOA
+					--> Debe llevat ':' si no es solo una palabra
+					
+

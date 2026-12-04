@@ -6,11 +6,39 @@
 /*   By: diespino <diespino@student.42.fr>          +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/11/04 15:00:10 by diespino          #+#    #+#             */
-/*   Updated: 2026/11/09 18:58:45 by diespino         ###   ########.fr       */
+/*   Updated: 2026/12/03 19:36:48 by diespino         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
 #include "Server.hpp"
+
+// :<server> 432 <nick_actual> <nick_solicitado> :Erroneous nickname
+// :irc.serv 432    Kuroikki 	   Diego!123 	 :Erroneous nickname
+//
+// :irc.serv 432 * : DI!ELHErroneous nickname
+
+//
+// :<server> 433 <nick_actual> <nick_solicitado> :Nickname is already in use
+// :irc.serv 433    Kuroikki 	     RENE	 :Nickname is already in use
+//
+// :irc.serv 433 * : diegoNickname is already in use
+
+void	Server::ErrNick(Client& client, int code, const std::string& new_nick) {
+
+	std::ostringstream	output;
+	std::string		nick = client.getNick();
+
+	output << ":irc.serv " << code << " ";
+
+	if (nick.empty())
+		nick = "*";
+
+	if (code == 432)
+		output << nick << " " << new_nick << " :" << ERR_ERRONEUSNICKNAME;
+	else if (code == 433)
+		output << nick << " " << new_nick << " :" << ERR_NICKNAMEINUSE;
+	reply(client, output.str());
+}
 
 void	Server::ErrClient(Client& client, int code, const std::string& msg) {
 

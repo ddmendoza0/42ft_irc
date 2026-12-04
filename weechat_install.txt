@@ -1,0 +1,220 @@
+INSTALACIÓN DE WEECHAT SIN ROOT EN EASYPHOGO / Ecole 42
+
+Objetivo
+
+Instalar WeeChat en: /sgoinfre/students/diespino/weechat
+
+La instalación se hace en el espacio personal de /sgoinfre, sin permisos
+de administrador. Esta guía recoge el procedimiento que funcionó en el
+ordenador de Ecole 42 el 3 de diciembre de 2026.
+
+IMPORTANTE
+
+-   No borres la carpeta /sgoinfre/students/diespino/weechat si quieres
+    conservar la instalación.
+-   WeeChat se instala en la subcarpeta “install”.
+-   Se compiló curl localmente porque el sistema tenía el ejecutable
+    curl, pero no las cabeceras ni los archivos de desarrollo de
+    libcurl.
+-   Se desactivaron algunas funciones opcionales para evitar
+    dependencias que no estaban instaladas.
+-   Los comandos siguientes presuponen una shell bash y una arquitectura
+    Linux compatible.
+
+1. Crear las carpetas
+
+mkdir -p /sgoinfre/students/diespino/weechat mkdir -p
+/sgoinfre/students/diespino/weechat/deps
+
+Definir las rutas para esta sesión:
+
+export WEECHAT_BASE=/sgoinfre/students/diespino/weechat export
+CURL_PREFIX=WEECHAT_(B)ASE/deps/curlexportWEECHAT_(P)REFIX=WEECHAT_BASE/install
+
+2. Descargar y compilar curl 8.12.1 localmente
+
+Se necesita libcurl de desarrollo. Tener el comando “curl” instalado no
+significa que estén instalados los archivos necesarios para compilar
+programas que usan libcurl.
+
+Descargar el código fuente:
+
+cd “$WEECHAT_BASE/deps” curl -LO
+https://curl.se/download/curl-8.12.1.tar.gz tar -xzf curl-8.12.1.tar.gz
+cd curl-8.12.1
+
+Configurar curl para instalarlo en nuestra carpeta, sin root:
+
+./configure
+–prefix=“$CURL_PREFIX”
+–with-openssl
+–without-libidn2
+–without-libpsl
+–without-brotli
+–without-zstd
+
+Compilar e instalar:
+
+make -j4 make install
+
+Si la compilación de curl falla porque falta OpenSSL de desarrollo,
+revisar el error concreto. En el ordenador donde se hizo esta
+instalación la configuración y la compilación de curl terminaron
+correctamente.
+
+3. Descargar WeeChat
+
+Clonar el repositorio:
+
+cd “$WEECHAT_BASE” git clone https://github.com/weechat/weechat.git
+source
+
+Esto descarga la rama disponible en ese momento. Para repetir
+exactamente la misma versión en el futuro, conviene guardar el commit
+utilizado mediante “git rev-parse HEAD” una vez descargado el
+repositorio.
+
+4. Configurar WeeChat con CMake
+
+Preparar pkg-config para que CMake encuentre el curl local:
+
+export
+PKG_CONFIG_PATH=“CURL_(P)REFIX/lib/pkgconfig{PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}”
+
+Crear una carpeta de compilación limpia:
+
+cd “$WEECHAT_BASE/source” rm -rf build mkdir build cd build
+
+Ejecutar CMake con las opciones que funcionaron:
+
+cmake ..
+-DCMAKE_INSTALL_PREFIX=“$WEECHAT_PREFIX”
+-DCMAKE_BUILD_TYPE=Release
+-DENABLE_ZSTD=OFF
+-DENABLE_NLS=OFF
+-DBUILD_PLUGIN_JAVASCRIPT=OFF
+-DBUILD_SCRIPTING_PLUGINS=OFF
+-DBUILD_PLUGIN_SPELL=OFF
+
+Estas opciones desactivan: - Zstandard (no estaba disponible en el
+sistema). - Traducciones NLS (faltaba xgettext). - El plugin JavaScript
+(evita la dependencia de V8). - Los plugins de scripting opcionales. -
+El plugin de corrección ortográfica (faltaba aspell.h).
+
+El plugin IRC NO se desactiva; debe aparecer entre los plugins
+compilados/cargados.
+
+Si CMake termina con “Configuring done”, “Generating done” y muestra la
+ruta de la carpeta build, la configuración ha sido correcta.
+
+5. Compilar e instalar WeeChat
+
+Desde la carpeta build:
+
+make -j4 make install
+
+La instalación queda en:
+
+/sgoinfre/students/diespino/weechat/install
+
+El ejecutable queda en:
+
+/sgoinfre/students/diespino/weechat/install/bin/weechat
+
+6. Ejecutar WeeChat
+
+La biblioteca curl local debe estar disponible en tiempo de ejecución.
+En cada terminal donde se vaya a abrir WeeChat, ejecutar:
+
+export
+LD_LIBRARY_PATH=“/sgoinfre/students/diespino/weechat/deps/curl/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}”
+
+Después, iniciar WeeChat desde cualquier directorio:
+
+/sgoinfre/students/diespino/weechat/install/bin/weechat
+
+NOTA SOBRE EL AVISO DE LIBCURL: Durante CMake y la compilación apareció
+a veces este aviso:
+
+libcurl.so.4: no version information available
+
+Ese aviso no impidió compilar ni ejecutar WeeChat. Se producía porque
+LD_LIBRARY_PATH apuntaba a la libcurl compilada localmente y algunos
+programas del sistema, como cmake, podían cargarla. Es preferible no
+exportar LD_LIBRARY_PATH globalmente antes de ejecutar CMake; basta con
+configurar PKG_CONFIG_PATH para que encuentre los archivos de
+desarrollo. Añade LD_LIBRARY_PATH al entorno al iniciar WeeChat, como en
+el paso 6.
+
+7. (Opcional) Poder escribir “weechat” desde cualquier carpeta
+
+Para bash, añadir las rutas al final de ~/.bashrc:
+
+echo ‘export
+PATH=“/sgoinfre/students/diespino/weechat/install/bin:$PATH"' >> ~/.bashrc
+echo 'export LD_LIBRARY_PATH="/sgoinfre/students/diespino/weechat/deps/curl/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}”’ >>
+~/.bashrc
+
+Recargar la configuración:
+
+source ~/.bashrc
+
+A partir de entonces, abrir una terminal y ejecutar:
+
+weechat
+
+Si se utiliza otra shell distinta de bash, habrá que añadir esas
+variables al archivo de configuración correspondiente.
+
+8. Comprobar que IRC está disponible
+
+Al arrancar WeeChat, en la lista de plugins cargados debe aparecer
+“irc”. En la instalación que funcionó se mostraron, entre otros:
+
+alias, buflist, charset, exec, fifo, fset, irc, logger, otr, relay,
+script, trigger, typing, xfer
+
+Para salir de WeeChat:
+
+/quit
+
+9. Conectar con el servidor ft_irc (cuando esté listo)
+
+Dentro de WeeChat, si el servidor IRC se ejecuta en el mismo ordenador y
+escucha en el puerto 6667:
+
+/server add ft_irc 127.0.0.1/6667 -notls /set irc.server.ft_irc.nicks
+“Larry” /set irc.server.ft_irc.username “Larry” /set
+irc.server.ft_irc.realname “Larry” /connect ft_irc
+
+Si el servidor exige PASS, configurar la contraseña antes de conectar:
+
+/set irc.server.ft_irc.password “tu_password”
+
+Si el servidor se ejecuta en otro ordenador, sustituir 127.0.0.1 por la
+dirección IP o el nombre de host correspondiente.
+
+10. Qué conservar para reinstalar más fácilmente
+
+Si el ordenador de la escuela borra los datos locales, se puede repetir
+esta guía desde el principio. Para no depender de una versión futura
+distinta de WeeChat, es recomendable anotar el commit del repositorio
+cuando la instalación esté funcionando:
+
+cd /sgoinfre/students/diespino/weechat/source git rev-parse HEAD
+
+Guardar ese identificador junto con este archivo. Para reconstruir esa
+misma versión, después de clonar el repositorio ejecutar:
+
+git checkout IDENTIFICADOR_DEL_COMMIT
+
+antes de crear la carpeta build y ejecutar CMake.
+
+Resumen de rutas
+
+Carpeta base: /sgoinfre/students/diespino/weechat Código de WeeChat:
+/sgoinfre/students/diespino/weechat/source Código de curl:
+/sgoinfre/students/diespino/weechat/deps/curl-8.12.1 Instalación curl:
+/sgoinfre/students/diespino/weechat/deps/curl Instalación
+WeeChat:/sgoinfre/students/diespino/weechat/install Ejecutable:
+/sgoinfre/students/diespino/weechat/install/bin/weechat
