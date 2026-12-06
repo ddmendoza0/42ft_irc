@@ -6,7 +6,7 @@
 /*   By: diespino <diespino@student.42.fr>          +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/11/03 18:51:17 by diespino          #+#    #+#             */
-/*   Updated: 2026/12/04 20:13:52 by diespino         ###   ########.fr       */
+/*   Updated: 2026/12/06 20:14:48 by diespino         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
@@ -53,18 +53,15 @@ bool Server::isValidNick(const std::string& nick)
 {
 	if (nick.empty())
 		return false;
-	if (nick[0] == '#' || nick[0] == ':')
+	if (nick[0] == '#' || nick[0] == ':' || nick[0] == '&')
 		return false;
-//	Debe rechazar (\r, \n, :, #, &) ???
-//	Longitud de NICK ???
-	if (nick.find_first_of(" ,*?!@.") != std::string::npos)
+	if (nick.find_first_of(" ,*?!@.:&\r\n") != std::string::npos)
 		return false;
 	return true;
 }
 
 void Server::checkRegistration(Client& client)
 {
-//	!client.getRealname().empty() ??
 	if (!client.isRegistered() && client.isPassOk() 
 		&& !client.getNick().empty() && !client.getUser().empty())
 	{
@@ -88,10 +85,7 @@ void Server::handleUser(Client& client, parsedCmd& cmd)
 		ErrClient(client, 462, ERR_ALREADYREGISTRED);
 		return ;
 	}
-
-//	USER exige 4 parámetros: <username> <hostname> <servername> :<realname>
-//	Se debeb comprobar el realname para completar la registration??
-	if (cmd.params.size() < 4 || cmd.params[0].empty() || cmd.params[3].empty())
+	if (cmd.params.size() != 4 || cmd.params[0].empty() || cmd.params[3].empty())
 	{
 		ErrCmd(client, 461, cmd.cmd, ERR_NEEDMOREPARAMS);
 		return ;
@@ -115,15 +109,14 @@ void Server::handleNick(Client& client, parsedCmd& cmd)
 
 	if (!isValidNick(newNick))
 	{
-//		ErrClient(client, 432, " " + newNick + ERR_ERRONEUSNICKNAME);
 		ErrNick(client, 432, newNick);
 		return ;
 	}
 
 	Client* existing = getClientByNick(newNick);
+	
 	if (existing != NULL && existing->getFd() != client.getFd())
 	{
-//		ErrClient(client, 433, " " + newNick + ERR_NICKNAMEINUSE);
 		ErrNick(client, 433, newNick);
 		return ;
 	}
@@ -182,7 +175,10 @@ void Server::handlePass(Client& client, parsedCmd& cmd)
 	}
 
 	if (cmd.params[0] == _pwd)
+	{
 		client.setPassOk(true);
+		checkRegistration(client);
+	}
 	else
 	{
 		ErrClient(client, 464, ERR_PASSWDMISMATCH);
@@ -221,7 +217,7 @@ void	Server::handlePrivmsg(Client& client, const parsedCmd& cmd)
 			Channel* chan = getChannel(target);
 			if (chan == NULL)
 			{
-				ErrCmd(client, 401, target, ERR_NOSUCHNICK);
+				ErrCmd(client, 403, target, ERR_NOSUCHCHANNEL);
 				continue ;
 			}
 			if (!chan->isMember(client.getFd()))
@@ -291,7 +287,7 @@ void	Server::handleJoin(Client& client, const parsedCmd& cmd) {
 		ErrClient(client, 451, ERR_NOTREGISTERED);
 		return ;
 	}
-	if (cmd.params.empty() || cmd.params[0].empty())
+	if (cmd.params.empty() || cmd.params[0].empty() || cmd.params.size() > 2)
 	{
 		ErrCmd(client, 461, cmd.cmd, ERR_NEEDMOREPARAMS);
 		return ;
@@ -376,7 +372,6 @@ void	Server::handleJoin(Client& client, const parsedCmd& cmd) {
 		if (chan->isInvited(client.getFd()))
 			chan->removeInvite(client.getFd());
 	}
-	return ;
 }
 
 void	Server::handlePart(Client& client, const parsedCmd& cmd) {
@@ -487,13 +482,17 @@ void	Server::handleInvite(Client& client, const parsedCmd& cmd) {
 		ErrClientChannel(client, chan->getName(), cmd.params[0], 443);
 		return ;
 	}
+	
 	chan->addInvite(target->getFd());
 	
 	std::ostringstream	target_msg;
 	std::ostringstream	msg;
 	
-	target_msg << clientPrefix(client) << " INVITE " << target->getNick() << " " << chan->getName();
-	msg << ":irc.serv 341 " << client.getNick() << " " << target->getNick() << " " << chan->getName();
+	target_msg << clientPrefix(client) << " INVITE "
+		<< target->getNick() << " " << chan->getName();
+
+	msg << ":irc.serv 341 " << client.getNick() << " "
+		<< target->getNick() << " " << chan->getName();
 
 	reply(*target, target_msg.str());
 	reply(client, msg.str());
@@ -516,9 +515,9 @@ void	Server::handleKick(Client& client, const parsedCmd& cmd) {
 		ErrChannel(client, cmd.params[0], 403, ERR_NOSUCHCHANNEL);
 		return ;
 	}
-
-	Channel* chan = getChannel(cmd.params[0]);
 	
+	Channel* chan = getChannel(cmd.params[0]);
+
 	if (chan == NULL)
 	{
 		ErrChannel(client, cmd.params[0], 403, ERR_NOSUCHCHANNEL);
@@ -535,29 +534,48 @@ void	Server::handleKick(Client& client, const parsedCmd& cmd) {
 		return ;
 	}
 
-	Client*	target = getClientByNick(cmd.params[1]);
-	
-	if (target == NULL)
-	{
-		ErrCmd(client, 401, cmd.params[1], ERR_NOSUCHNICK);
-		return ;
-	}
-	if (!chan->isMember(target->getFd()))
-	{
-		ErrClientChannel(client, chan->getName(), cmd.params[1], 441);
-		return ;
-	}
-	
-	std::ostringstream	msg;
-	
-	msg << clientPrefix(client) << " KICK " << chan->getName() << " " << target->getNick();
-	
-	if (cmd.params.size() == 3 && !cmd.params[2].empty())
-		msg << " :" << cmd.params[2];
-	broadcast( *chan, msg.str(), -1 );
+	std::vector<std::string>	users;
+	std::size_t			start = 0;
 
-	chan->removeMember(target->getFd());
-	deleteChannel(chan->getName());
+	for (std::size_t i = 0; i < cmd.params[1].size(); i++)
+	{
+		if (cmd.params[1][i] == ',')
+		{
+			users.push_back(cmd.params[1].substr(start, i - start));
+			start = i + 1;
+		}
+	}
+	users.push_back(cmd.params[1].substr(start));
+
+	for (std::size_t i = 0; i < users.size(); i++)
+	{
+		if (users[i].empty())
+			continue ;
+			
+		Client*	target = getClientByNick(users[i]);
+	
+		if (target == NULL)
+		{
+			ErrCmd(client, 401, users[i], ERR_NOSUCHNICK);
+			continue ;
+		}
+		if (!chan->isMember(target->getFd()))
+		{
+			ErrClientChannel(client, chan->getName(), users[i], 441);
+			continue ;
+		}
+
+		std::ostringstream	msg;
+
+		msg << clientPrefix(client) << " KICK " << chan->getName() << " " << target->getNick();
+
+		if (cmd.params.size() == 3 && !cmd.params[2].empty())
+			msg << " :" << cmd.params[2];
+		broadcast( *chan, msg.str(), -1 );
+
+		chan->removeMember(target->getFd());
+		deleteChannel(chan->getName());
+	}
 }
 
 void	Server::handleTopic(Client& client, const parsedCmd& cmd) {
@@ -651,184 +669,195 @@ void	Server::handleMode(Client& client, const parsedCmd& cmd) {
 	{
 		std::stringstream	msg;
 		std::string		nick = client.getNick();
-		bool			sign = false;
 
 		if (nick.empty())
 			nick = '*';
-		msg << ":irc.serv 324 " << nick << " " << chan->getName() << " ";
+		msg << ":irc.serv 324 " << nick << " " << chan->getName() << " +";
 
 		if (chan->isInviteOnly())
-		{
-			if (!sign)
-			{
-				msg << "+";
-				sign = true;
-			}
 			msg << "i";
-		}
 		if (chan->isTopicRestricted())
-		{
-			if (!sign)
-			{
-				msg << "+";
-				sign = true;
-			}
 			msg << "t";
-		}
 		if (chan->hasKey())
-		{
-			if (!sign)
-			{
-				msg << "+";
-				sign = true;
-			}
 			msg << "k";
-		}
 		if (chan->getLimit() != 0)
-		{
-			if (!sign)
-			{
-				msg << "+";
-				sign = true;
-			}
 			msg << "l " << chan->getLimit();
-		}
+
 		reply(client, msg.str());
 		return ;
 	}
-	if (cmd.params.size() < 2 || cmd.params[1].empty()
-			|| (cmd.params[1][0] != '+' && cmd.params[1][0] != '-'))
+
+	if (!chan->isOperator(client.getFd()))
+	{
+		ErrChannel(client, chan->getName(), 482, ERR_CHANOPRIVSNEEDED);
+		return ;
+	}
+	if (cmd.params[1].empty() || (cmd.params[1][0] != '+' && cmd.params[1][0] != '-'))
+	{
+		ErrCmd(client, 461, cmd.cmd, ERR_NEEDMOREPARAMS);
+		return ;
+	}
+	if (cmd.params[1] == "+" || cmd.params[1] == "-")
 	{
 		ErrCmd(client, 461, cmd.cmd, ERR_NEEDMOREPARAMS);
 		return ;
 	}
 
-	size_t	arg_count = 0;
+	size_t	param_indx = 2;
+	size_t	mode_count = 0;
 	bool	op = true;
+	bool	lastWasSign = false;
 
 	for (size_t i = 0; i < cmd.params[1].size(); i++)
 	{
-		if (cmd.params[1][i] == '+' || cmd.params[1][i] == '-')
-		{
-			if (cmd.params[1][i] == '-')
-				op = false;
-		}
-	
 		char mode = cmd.params[1][i];
-	
-		if (mode == 'k' || mode == 'o' || (mode == 'l' && op == true))
-			arg_count++;
-	}
-	if (arg_count != cmd.params.size() - 2)
-	{
-		ErrCmd(client, 461, cmd.cmd, ERR_NEEDMOREPARAMS);
-		return ;
-	}
-	if (cmd.params.size() >= 2 && chan->isOperator(client.getFd()))
-	{
-		arg_count = 1;
 
-		for (size_t i = 0; i < cmd.params[1].size(); i++)
+		if (mode == '+' || mode == '-')
 		{
-			op = true;// '+'
+			if (lastWasSign)
+			{
+				ErrCmd(client, 461, cmd.cmd, ERR_NEEDMOREPARAMS);
+				return ;
+			}
+			lastWasSign = true;
+			
+			if (mode == '+')
+				op = true;
+			else
+				op = false;
+			continue ;
+		}
+		lastWasSign = false;
+		if (mode != 'i' && mode != 't' && mode != 'k' && mode != 'o' && mode != 'l')
+		{
+			ErrMode(client, chan->getName(), mode);//472
+			return ;
+		}
+		if (mode == 'k' || mode == 'o' || (mode == 'l' && op))
+		{
+			if (param_indx >= cmd.params.size() || cmd.params[param_indx].empty())
+			{
+				ErrCmd(client, 461, cmd.cmd, ERR_NEEDMOREPARAMS);
+				return ;
+			}
+		}
 
-			if (cmd.params[1][i] == '+' || cmd.params[1][i] == '-')
+		if (mode == 'o')
+		{
+			Client*	target = getClientByNick(cmd.params[param_indx]);
+
+			if (target == NULL)
 			{
-				if (cmd.params[1][i] == '-')
-					op = false;// '-'
-				i++;
+				ErrCmd(client, 401, cmd.params[param_indx], ERR_NOSUCHNICK);
+				return ;
 			}
-			if (cmd.params[1][i] == 'i')
+			if (!chan->isMember(target->getFd()))
 			{
-				if (!op)
-					chan->setInviteOnly(false);
-				else
-					chan->setInviteOnly(true);
-				continue ;
+				ErrClientChannel(client, chan->getName(), cmd.params[param_indx], 441);
+				return ;
 			}
-			else if (cmd.params[1][i] == 't')
+		}
+		else if (mode == 'l' && op)
+		{
+			std::string	value = cmd.params[param_indx];
+
+			for(size_t j = 0; j < value.size(); j++)
 			{
-				if (!op)
-					chan->setTopicRestricted(false);
-				else
-					chan->setTopicRestricted(true);
-				continue ;
-			}
-			else if (cmd.params[1][i] == 'k')
-			{
-				arg_count++;
-				if (op)
-					chan->setKey(cmd.params[arg_count]);
-				else if (!op && cmd.params[arg_count] == chan->getKey())
-					chan->setKey("");
-				else
+				if (!std::isdigit(static_cast<unsigned char>(value[j])))
 				{
 					ErrCmd(client, 461, cmd.cmd, ERR_NEEDMOREPARAMS);
 					return ;
 				}
-				continue ;
 			}
-			else if (cmd.params[1][i] == 'o')
+
+			std::stringstream	ss(value);
+			size_t			limit = 0;
+
+			if (!(ss >> limit) || !ss.eof() || limit == 0)
 			{
-				arg_count++;
-				Client*	target = getClientByNick(cmd.params[arg_count]);
-
-				if (target == NULL)
-				{
-					ErrCmd(client, 401, cmd.params[arg_count], ERR_NOSUCHNICK);
-					return ;
-				}
-				if (!chan->isMember(target->getFd()))
-				{
-					ErrClientChannel(client, chan->getName(), cmd.params[arg_count], 441);
-					return ;
-				}
-				if (op)
-					chan->addOperator(target->getFd());
-				else
-					chan->removeOperator(target->getFd());
-				continue ;
+				ErrCmd(client, 461, cmd.cmd, ERR_NEEDMOREPARAMS);
+				return ;
 			}
-			else if (cmd.params[1][i] == 'l')
-			{
-				if (op)
-				{
-					arg_count++;
-					for(size_t j = 0; j < cmd.params[arg_count].size(); j++)
-					{
-						if (!std::isdigit(cmd.params[arg_count][j]))
-						{
-							ErrCmd(client, 461, cmd.cmd, ERR_NEEDMOREPARAMS);
-							return ;
-						}
-					}
-					std::stringstream	ss(cmd.params[arg_count]);
-					size_t			limit;
-
-					ss >> limit;
-					chan->setLimit(limit);
-				}
-				else
-					chan->setLimit(0);
-				continue ;
-			}
-			ErrMode(client, chan->getName(), cmd.params[1][i]);//472
-			return ;
 		}
-		std::ostringstream	msg;
-
-		msg << clientPrefix(client) << " MODE " << chan->getName() << " ";
-		for (std::size_t i = 1; i < cmd.params.size(); i++)
-		{
-			if (i > 1/* && cmd.params[i].size() >= 2*/)
-				msg << " ";
-			msg << cmd.params[i];
-		}
-		broadcast( *chan, msg.str(), -1 );
+		if (mode == 'k' || mode == 'o' || (mode == 'l' && op))
+			param_indx++;
+		mode_count++;
+	}
+	if (lastWasSign)
+	{
+		ErrCmd(client, 461, cmd.cmd, ERR_NEEDMOREPARAMS);
 		return ;
 	}
-	ErrChannel(client, chan->getName(), 482, ERR_CHANOPRIVSNEEDED);
-	return ;
+
+	if (param_indx != cmd.params.size() || mode_count == 0)
+	{
+		ErrCmd(client, 461, cmd.cmd, ERR_NEEDMOREPARAMS);
+		return ;
+	}
+	
+	param_indx = 2;
+	op = true;
+	
+	for (size_t i = 0; i < cmd.params[1].size(); i++)
+	{
+		char mode = cmd.params[1][i];
+
+		if (mode == '+' || mode == '-')
+		{
+			if (mode == '+')
+				op = true;
+			else
+				op = false;
+			continue ;
+		}
+		if (mode == 'i')
+			chan->setInviteOnly(op);
+		else if (mode == 't')
+			chan->setTopicRestricted(op);
+		else if (mode == 'k')
+		{
+			if (op)
+				chan->setKey(cmd.params[param_indx]);
+			else if (!op && chan->getKey() == cmd.params[param_indx])
+				chan->setKey("");
+			param_indx++;
+		}
+		else if (mode == 'o')
+		{
+			Client*	target = getClientByNick(cmd.params[param_indx]);
+
+			if (op)
+				chan->addOperator(target->getFd());
+			else
+				chan->removeOperator(target->getFd());
+			param_indx++;
+		}
+		else if (mode == 'l')
+		{
+			if (op)
+			{
+				std::stringstream	ss(cmd.params[param_indx]);
+				size_t			limit = 0;
+
+				ss >> limit;
+				chan->setLimit(limit);
+				param_indx++;
+			}
+			else
+				chan->setLimit(0);
+		}
+	}
+	std::ostringstream	msg;
+
+	msg << clientPrefix(client) << " MODE " << chan->getName() << " ";
+
+	for (std::size_t i = 1; i < cmd.params.size(); i++)
+	{
+		if (i > 1)
+			msg << " ";
+		msg << cmd.params[i];
+	}
+	broadcast( *chan, msg.str(), -1 );
 }
 
 parsedCmd	Server::parseCommand(const std::string &line) {
@@ -838,6 +867,9 @@ parsedCmd	Server::parseCommand(const std::string &line) {
 	parsedCmd		command;
 
 	input >> command.cmd;
+	
+	for (size_t i = 0; i < command.cmd.size(); i++)
+		command.cmd[i] = std::toupper(command.cmd[i]);
 
 	while (input >> token)
 	{
@@ -847,6 +879,10 @@ parsedCmd	Server::parseCommand(const std::string &line) {
 			std::string	tmp;
 
 			std::getline(input, tmp);
+			
+			if (!tmp.empty() && tmp[0] == ' ')
+				tmp.erase(0, 1);
+				
 			command.params.push_back(trailing + tmp);
 			break ;
 		}
@@ -859,74 +895,37 @@ void    Server::handleCommand(Client& client, const std::string& line)
 {
 	parsedCmd	cmd = parseCommand(line);
 
+	if (cmd.cmd.empty())
+		return ;
 	if (cmd.cmd != "PASS" && cmd.cmd != "NICK" && cmd.cmd != "USER"
 			&& cmd.cmd != "QUIT" && !client.isRegistered())
 	{
 		ErrClient(client, 451, ERR_NOTREGISTERED);
 		return ;
 	}
+	
 	if (cmd.cmd == "USER")
-	{
 		handleUser(client, cmd);
-		return ;
-	}
-	if (cmd.cmd == "NICK")
-	{
+	else if (cmd.cmd == "NICK")
 		handleNick(client, cmd);
-		return ;
-	}
-	if (cmd.cmd == "PASS")
-	{
+	else if (cmd.cmd == "PASS")
 		handlePass(client, cmd);
-		return ;
-	}
-	if (cmd.cmd == "PRIVMSG")
-	{
+	else if (cmd.cmd == "PRIVMSG")
 		handlePrivmsg(client, cmd);
-		return ;
-	}	
-	if (cmd.cmd == "JOIN")
-	{
+	else if (cmd.cmd == "JOIN")
 		handleJoin(client, cmd);
-		return ;
-	}
-	if (cmd.cmd == "PART")
-	{
+	else if (cmd.cmd == "PART")
 		handlePart(client, cmd);
-		return ;
-	}
-	if (cmd.cmd == "TOPIC")
-	{
+	else if (cmd.cmd == "TOPIC")
 		handleTopic(client, cmd);
-		return ;
-	}
-	if (cmd.cmd == "INVITE")
-	{
+	else if (cmd.cmd == "INVITE")
 		handleInvite(client, cmd);
-		return ;
-	}
-	if (cmd.cmd == "KICK")
-	{
+	else if (cmd.cmd == "KICK")
 		handleKick(client, cmd);
-		return ;
-	}
-	if (cmd.cmd == "MODE")
-	{
+	else if (cmd.cmd == "MODE")
 		handleMode(client, cmd);
-		return ;
-	}
-//	FALTA:
-//		[ ] PART
-//		[ ] QUIT
-	if ( cmd.cmd == "QUIT" )// No hecho solo test
-	{
+	else if ( cmd.cmd == "QUIT" )
 		handleQuit(client, cmd);
-		return ;
-	}
-	else
-	{
+	else	
 		ErrCmd(client, 421, cmd.cmd, ERR_UNKNOWNCOMMAND);
-		return ;
-	}
 }
-
