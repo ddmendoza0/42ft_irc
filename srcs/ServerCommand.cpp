@@ -49,15 +49,28 @@ void	Server::welcomeMsg(Client& client, Channel* chan) {
 	ErrChannel(client, chan->getName(), 366, RPL_ENDOFNAMES);
 }
 
+static bool	isNickSpecial(char c)
+{
+	return (std::string("[]\\`_^{|}").find(c) != std::string::npos);
+}
+
 bool Server::isValidNick(const std::string& nick)
 {
-	if (nick.empty())
-		return false;
-	if (nick[0] == '#' || nick[0] == ':' || nick[0] == '&')
-		return false;
-	if (nick.find_first_of(" ,*?!@.:&\r\n") != std::string::npos)
-		return false;
-	return true;
+	if ( nick.empty() || nick.size() > 9 )
+		return ( false );
+
+	unsigned char first = static_cast<unsigned char>(nick[0]);
+	if (!std::isalpha(first) && !isNickSpecial(nick[0]))
+		return ( false );
+
+	for (size_t i = 1; i < nick.size(); i++)
+	{
+		unsigned char c = static_cast<unsigned char>(nick[i]);
+		if (!std::isalnum(c) && !isNickSpecial(nick[i]) && nick[i] != '-')
+			return ( false );
+	}
+	
+	return ( true );
 }
 
 void Server::checkRegistration(Client& client)
