@@ -248,34 +248,34 @@ void	Server::handleQuit(Client& client, const parsedCmd& cmd)
 	if (!cmd.params.empty() && !cmd.params[0].empty())
 		reason = cmd.params[0];
 
-	if (client.isRegistered())
-	{
-		std::string quitMsg = clientPrefix(client) + " QUIT :" + reason;
-		std::set<int> notifiedFds;
+	// if (client.isRegistered())
+	// {
+	// 	std::string quitMsg = clientPrefix(client) + " QUIT :" + reason;
+	// 	std::set<int> notifiedFds;
 
-		for (std::map<std::string, Channel*>::iterator chit = _channels.begin();
-				chit != _channels.end(); ++chit)
-		{
-			Channel* chan = chit->second;
-			if (!chan->isMember(client.getFd()))
-				continue ;
+	// 	for (std::map<std::string, Channel*>::iterator chit = _channels.begin();
+	// 			chit != _channels.end(); ++chit)
+	// 	{
+	// 		Channel* chan = chit->second;
+	// 		if (!chan->isMember(client.getFd()))
+	// 			continue ;
 
-			const std::set<int>& members = chan->getMembers();
-			for (std::set<int>::const_iterator mit = members.begin();
-					mit != members.end(); ++mit)
-			{
-				if (*mit == client.getFd() || notifiedFds.find(*mit) != notifiedFds.end())
-					continue ;
-				std::map<int, Client*>::iterator cit = _clients.find(*mit);
-				if (cit != _clients.end())
-				{
-					reply(*(cit->second), quitMsg);
-					notifiedFds.insert(*mit);
-				}
-			}
-		}
-	}
-
+	// 		const std::set<int>& members = chan->getMembers();
+	// 		for (std::set<int>::const_iterator mit = members.begin();
+	// 				mit != members.end(); ++mit)
+	// 		{
+	// 			if (*mit == client.getFd() || notifiedFds.find(*mit) != notifiedFds.end())
+	// 				continue ;
+	// 			std::map<int, Client*>::iterator cit = _clients.find(*mit);
+	// 			if (cit != _clients.end())
+	// 			{
+	// 				reply(*(cit->second), quitMsg);
+	// 				notifiedFds.insert(*mit);
+	// 			}
+	// 		}
+	// 	}
+	// }
+	client.setQuitReason(reason);
 	reply(client, "ERROR :Closing link: " + client.getHostname() + " (" + reason + ")");
 	client.markForDisconnect();
 }
@@ -879,9 +879,6 @@ parsedCmd	Server::parseCommand(const std::string &line) {
 			std::string	tmp;
 
 			std::getline(input, tmp);
-			
-			if (!tmp.empty() && tmp[0] == ' ')
-				tmp.erase(0, 1);
 				
 			command.params.push_back(trailing + tmp);
 			break ;

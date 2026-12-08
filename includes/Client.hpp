@@ -12,6 +12,7 @@ class Client {
         std::string _user;
         std::string _realname;
         std::string _hostname;
+        std::string _quitReason;
         bool        _passOk;
         bool        _registered;
         bool        _disconnect;
@@ -29,6 +30,7 @@ class Client {
         const std::string&  getUser(void)           const;
         const std::string&  getRealname(void)       const;
         const std::string&  getHostname(void)       const;
+        const std::string&  getQuitReason(void)     const;
         bool                isPassOk(void)          const;
         bool                isRegistered(void)      const;
         bool                shouldDisconnect(void)  const;
@@ -39,6 +41,7 @@ class Client {
         void    setRealname(const std::string& realname);
         void    setPassOk(bool value);
         void    setRegistered(bool value);
+        void    setQuitReason(const std::string& reason);
         void    markForDisconnect(void);
 
         // buffers

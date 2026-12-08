@@ -204,6 +204,31 @@ void    Server::removeClient(size_t i)
 {
     int fd = _pfds[i].fd;
 
+    std::map<int, Client*>::iterator it = _clients.find(fd);
+    if ( it != _clients.end() && it->second->isRegistered() )
+    {
+        Client&         client = *it->second;
+        std::string     quitMsg = clientPrefix(client) + " QUIT :" + client.getQuitReason();
+        std::set<int>   notified;
+
+        notified.insert(fd);
+        for ( std::map<std::string, Channel*>::iterator c = _channels.begin(); c != _channels.end(); ++c )
+        {
+            if ( !c->second->isMember(fd) )
+                continue ;
+            const std::set<int>& members = c->second->getMembers();
+            for ( std::set<int>::const_iterator m = members.begin(); m != members.end(); ++m )
+            {
+                if ( notified.count(*m) )
+                    continue ;
+                std::map<int, Client*>::iterator cit = _clients.find(*m);
+                if ( cit != _clients.end() )
+                    reply(*cit->second, quitMsg);
+                notified.insert(*m);
+            }
+        }
+    }
+
     std::map<std::string, Channel*>::iterator chit = _channels.begin();
     while ( chit != _channels.end() )
     {
@@ -217,7 +242,7 @@ void    Server::removeClient(size_t i)
             ++chit;
     }
 
-    std::map<int, Client*>::iterator it = _clients.find(fd);
+    it = _clients.find(fd);
     if ( it != _clients.end() )
     {
         delete it->second;
@@ -226,7 +251,6 @@ void    Server::removeClient(size_t i)
 
 
     std::cout << "Client fd " << _pfds[i].fd << " disconected" << std::endl;
-
     close(fd);
     _pfds.erase(_pfds.begin() + i);
 }
