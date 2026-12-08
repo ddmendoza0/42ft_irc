@@ -574,8 +574,11 @@ void	Server::handleKick(Client& client, const parsedCmd& cmd) {
 		broadcast( *chan, msg.str(), -1 );
 
 		chan->removeMember(target->getFd());
-		deleteChannel(chan->getName());
+
+		if (!chan->isMember(client.getFd()))
+			break;
 	}
+	deleteChannel(chan->getName());
 }
 
 void	Server::handleTopic(Client& client, const parsedCmd& cmd) {
