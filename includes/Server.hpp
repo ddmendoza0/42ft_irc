@@ -101,7 +101,9 @@ class Server {
         void		handleNick(Client& client, parsedCmd& cmd);
 	void		handleUser(Client& client, parsedCmd& cmd);
 	void		handlePrivmsg(Client& client, const parsedCmd& cmd);
-	void		handleQuit(Client& client, const parsedCmd& cmd);	
+	void		handleQuit(Client& client, const parsedCmd& cmd);
+        void		handlePing(Client& client, const parsedCmd& cmd);
+        void		handleCap(Client& client, const parsedCmd& cmd);
 	void		checkRegistration(Client& client);
 	bool		isValidNick(const std::string& nick);
 

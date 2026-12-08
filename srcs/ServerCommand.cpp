@@ -248,36 +248,36 @@ void	Server::handleQuit(Client& client, const parsedCmd& cmd)
 	if (!cmd.params.empty() && !cmd.params[0].empty())
 		reason = cmd.params[0];
 
-	// if (client.isRegistered())
-	// {
-	// 	std::string quitMsg = clientPrefix(client) + " QUIT :" + reason;
-	// 	std::set<int> notifiedFds;
-
-	// 	for (std::map<std::string, Channel*>::iterator chit = _channels.begin();
-	// 			chit != _channels.end(); ++chit)
-	// 	{
-	// 		Channel* chan = chit->second;
-	// 		if (!chan->isMember(client.getFd()))
-	// 			continue ;
-
-	// 		const std::set<int>& members = chan->getMembers();
-	// 		for (std::set<int>::const_iterator mit = members.begin();
-	// 				mit != members.end(); ++mit)
-	// 		{
-	// 			if (*mit == client.getFd() || notifiedFds.find(*mit) != notifiedFds.end())
-	// 				continue ;
-	// 			std::map<int, Client*>::iterator cit = _clients.find(*mit);
-	// 			if (cit != _clients.end())
-	// 			{
-	// 				reply(*(cit->second), quitMsg);
-	// 				notifiedFds.insert(*mit);
-	// 			}
-	// 		}
-	// 	}
-	// }
 	client.setQuitReason(reason);
 	reply(client, "ERROR :Closing link: " + client.getHostname() + " (" + reason + ")");
 	client.markForDisconnect();
+}
+
+void	Server::handlePing(Client& client, const parsedCmd& cmd)
+{
+	if (cmd.params.empty() || cmd.params[0].empty())
+	{
+		ErrClient(client, 409, "No origin specified");
+		return ;
+	}
+	reply(client, ":irc.serv PONG irc.serv :" + cmd.params[0]);
+}
+
+void	Server::handleCap(Client& client, const parsedCmd& cmd)
+{
+	if (cmd.params.empty())
+		return ;
+
+	std::string	nick = client.getNick().empty() ? "*" : client.getNick();
+	std::string	sub = cmd.params[0];
+
+	for (size_t i = 0; i < sub.size(); i++)
+		sub[i] = std::toupper(static_cast<unsigned char>(sub[i]));
+
+	if (sub == "LS")
+		reply(client, ":irc.serv CAP " + nick + " LS :");
+	else if (sub == "REQ" && cmd.params.size() > 1)
+		reply(client, ":irc.serv CAP " + nick + " NAK :" + cmd.params[1]);
 }
 
 void	Server::handleJoin(Client& client, const parsedCmd& cmd) {
@@ -898,7 +898,8 @@ void    Server::handleCommand(Client& client, const std::string& line)
 	if (cmd.cmd.empty())
 		return ;
 	if (cmd.cmd != "PASS" && cmd.cmd != "NICK" && cmd.cmd != "USER"
-			&& cmd.cmd != "QUIT" && !client.isRegistered())
+			&& cmd.cmd != "QUIT" && cmd.cmd != "PING" && cmd.cmd != "PONG"
+			&& cmd.cmd != "CAP" && !client.isRegistered())
 	{
 		ErrClient(client, 451, ERR_NOTREGISTERED);
 		return ;
@@ -926,6 +927,12 @@ void    Server::handleCommand(Client& client, const std::string& line)
 		handleMode(client, cmd);
 	else if ( cmd.cmd == "QUIT" )
 		handleQuit(client, cmd);
+	else if ( cmd.cmd == "PING" )
+		handlePing(client, cmd);
+	else if ( cmd.cmd == "PONG" )
+		return ;
+	else if ( cmd.cmd == "CAP" )
+		handleCap(client, cmd);
 	else	
 		ErrCmd(client, 421, cmd.cmd, ERR_UNKNOWNCOMMAND);
 }
